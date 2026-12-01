@@ -775,9 +775,19 @@ func (a *App) accountsPage(c *ui.Context) {
 							ui.Text(c, cloud.ProviderDisplayName(profile.Provider)+" · "+resourceRegionNameForProvider(profile.Provider, profile.Region)).FontSize(12).TextColor(p.Muted)
 							ui.Text(c, "本机添加（北京时间） "+formatTimestamp(profile.CreatedAt)).FontSize(11).TextColor(p.Muted)
 						})
+						if profile.ID == a.accountID {
+							ui.Text(c, "当前使用").FontSize(11).TextColor(p.Accent)
+						}
 						ui.Text(c, "已加密").FontSize(11).TextColor(p.Green)
 					})
 					ui.Row(c).Gap(8).Children(func() {
+						if profile.ID != a.accountID {
+							if ui.Button(c, "切换使用").Clicked() {
+								a.switchAccount(profile.ID)
+								a.refresh()
+								a.notice = "已切换到账号：" + profile.Name
+							}
+						}
 						if ui.Button(c, "编辑账号").Clicked() {
 							a.editAccount(profile)
 						}
