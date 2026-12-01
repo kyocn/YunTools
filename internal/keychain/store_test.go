@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 )
@@ -70,7 +71,7 @@ func TestEncryptedRoundTripAndIsolation(t *testing.T) {
 		t.Fatal("plaintext persisted")
 	}
 	info, _ := os.Stat(filepath.Join(d, "vault.enc"))
-	if info.Mode().Perm() != 0600 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		t.Fatalf("permissions %v", info.Mode())
 	}
 	if e := s.Put("profile-two", []byte("other")); e != nil {

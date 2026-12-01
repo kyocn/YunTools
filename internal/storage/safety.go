@@ -37,8 +37,14 @@ func ResolveDestination(root, key string) (string, error) {
 	dest := filepath.Join(abs, filepath.FromSlash(key))
 	// Check all ancestors rather than only the relative key: a symlink in the
 	// chosen directory is just as capable of escaping the selected destination.
-	current := string(filepath.Separator)
-	for _, s := range strings.Split(strings.TrimPrefix(dest, string(filepath.Separator)), string(filepath.Separator)) {
+	vol := filepath.VolumeName(dest)
+	rest := strings.TrimPrefix(dest, vol)
+	rest = strings.TrimPrefix(rest, string(filepath.Separator))
+	current := vol + string(filepath.Separator)
+	for _, s := range strings.Split(rest, string(filepath.Separator)) {
+		if s == "" {
+			continue
+		}
 		current = filepath.Join(current, s)
 		info, err := os.Lstat(current)
 		if os.IsNotExist(err) {

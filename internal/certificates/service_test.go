@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -154,7 +155,7 @@ func TestExportRoundTripUsesPrivatePermissionsAndRefusesOverwrite(t *testing.T) 
 		t.Fatalf("private key missing: %v", err)
 	}
 	stat, _ := os.Stat(path)
-	if stat.Mode().Perm() != 0600 {
+	if runtime.GOOS != "windows" && stat.Mode().Perm() != 0600 {
 		t.Fatalf("key permissions %v", stat.Mode())
 	}
 	if s.Export("a", info.ID, dir) == nil {
