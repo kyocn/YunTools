@@ -64,7 +64,7 @@ func (a *App) saveWhitelistTarget(f form, fields map[string]string) {
 		target.Automatic = value == "true"
 	}
 	target.Name = strings.TrimSpace(fields["name"])
-	if target.Kind == "ecs" {
+	if cloud.IsFirewallRuleKind(target.Kind) {
 		target.Protocol = strings.ToLower(strings.TrimSpace(fields["protocol"]))
 		target.Ports = strings.TrimSpace(fields["ports"])
 	} else {
@@ -93,9 +93,9 @@ func (a *App) saveWhitelistTarget(f form, fields map[string]string) {
 		return
 	}
 	a.dialog = nil
-	a.notice = "已添加目标；可手动加白或开启自动模式"
+	a.notice = "目标已添加。"
 	if index >= 0 {
-		a.notice = "目标配置已保存，仅影响后续加白；云端现有规则未修改"
+		a.notice = "已保存。"
 	}
 }
 
@@ -114,7 +114,7 @@ func (a *App) removeWhitelistTarget(target cloud.Target) {
 	}
 	a.confirm = &confirmation{
 		Title:  "确认移除加白目标",
-		Detail: fmt.Sprintf("目标：%s\n资源：%s\n地域：%s\n\n仅移除本机加白目标配置，停止此目标后续的自动加白。已经开始的加白操作仍可能完成。\n不会删除或修改云端已有的白名单或安全组规则。", target.Name, target.ID, target.Region),
+		Detail: fmt.Sprintf("目标：%s\n资源：%s\n地域：%s\n\n只从这台电脑去掉这个目标，以后不再自动加白。已经在跑的那次还可能做完。\n不会删除或修改云端已有的白名单和安全组规则。", target.Name, target.ID, target.Region),
 		Run: func() {
 			index := a.configuredTargetIndex(target)
 			if index < 0 {
@@ -124,7 +124,7 @@ func (a *App) removeWhitelistTarget(target cloud.Target) {
 			next = append(next, a.rules[:index]...)
 			next = append(next, a.rules[index+1:]...)
 			if a.persistWhitelistTargets(next) {
-				a.notice = "目标配置已移除，后续自动加白已停止；云端现有规则未修改"
+				a.notice = "目标已去掉。"
 			}
 		},
 	}

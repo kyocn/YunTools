@@ -14,6 +14,7 @@ import (
 
 	cdb "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/cdb/v20170320"
 	"github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common"
+	lighthouse "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/lighthouse/v20200324"
 	redis "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/redis/v20180412"
 	vpc "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/vpc/v20170312"
 	"yuntools/internal/cloud"
@@ -159,6 +160,40 @@ func (c *Client) ListTargets(ctx context.Context, kind, region string) ([]cloud.
 				break
 			}
 		}
+	case "lighthouse":
+		lc, err := c.lighthouseClient(region)
+		if err != nil {
+			return nil, err
+		}
+		var offset int64
+		const limit int64 = 100
+		for {
+			req := lighthouse.NewDescribeInstancesRequest()
+			req.Offset = common.Int64Ptr(offset)
+			req.Limit = common.Int64Ptr(limit)
+			resp, err := lc.DescribeInstancesWithContext(ctx, req)
+			if err != nil {
+				return nil, err
+			}
+			if resp.Response == nil || len(resp.Response.InstanceSet) == 0 {
+				break
+			}
+			for _, inst := range resp.Response.InstanceSet {
+				out = append(out, cloud.Target{
+					AccountID: c.account.ID,
+					Kind:      "lighthouse",
+					ID:        strVal(inst.InstanceId),
+					Name:      strVal(inst.InstanceName),
+					Region:    region,
+					Group:     "default",
+					Created:   parseTencentTime(strVal(inst.CreatedTime)),
+				})
+			}
+			offset += int64(len(resp.Response.InstanceSet))
+			if int64(len(resp.Response.InstanceSet)) < limit || (resp.Response.TotalCount != nil && offset >= *resp.Response.TotalCount) {
+				break
+			}
+		}
 	default:
 		return nil, errors.New("unsupported whitelist kind")
 	}
@@ -229,7 +264,59 @@ func (c *Client) describePolicies(ctx context.Context, region, sgID string) (*vp
 	return resp.Response.SecurityGroupPolicySet, nil
 }
 
+func (c *Client) describeLighthouseFirewallRules(ctx context.Context, region, instanceID string) ([]*lighthouse.FirewallRuleInfo, error) {
+	lc, err := c.lighthouseClient(region)
+	if err != nil {
+		return nil, err
+	}
+	var out []*lighthouse.FirewallRuleInfo
+	var offset int64
+	const limit int64 = 100
+	for {
+		req := lighthouse.NewDescribeFirewallRulesRequest()
+		req.InstanceId = common.StringPtr(instanceID)
+		req.Offset = common.Int64Ptr(offset)
+		req.Limit = common.Int64Ptr(limit)
+		resp, err := lc.DescribeFirewallRulesWithContext(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		if resp.Response == nil || len(resp.Response.FirewallRuleSet) == 0 {
+			break
+		}
+		out = append(out, resp.Response.FirewallRuleSet...)
+		offset += int64(len(resp.Response.FirewallRuleSet))
+		if int64(len(resp.Response.FirewallRuleSet)) < limit || (resp.Response.TotalCount != nil && offset >= *resp.Response.TotalCount) {
+			break
+		}
+	}
+	return out, nil
+}
+
 func (c *Client) ListRules(ctx context.Context, t cloud.Target) ([]string, error) {
+	if t.Kind == "lighthouse" {
+		rules, err := c.describeLighthouseFirewallRules(ctx, c.targetRegion(t), t.ID)
+		if err != nil {
+			return nil, err
+		}
+		seen := map[string]bool{}
+		var out []string
+		for _, r := range rules {
+			if r == nil || !strings.EqualFold(strVal(r.Action), "ACCEPT") {
+				continue
+			}
+			addr := strVal(r.CidrBlock)
+			if addr == "" {
+				addr = strVal(r.Ipv6CidrBlock)
+			}
+			if addr == "" || seen[addr] {
+				continue
+			}
+			seen[addr] = true
+			out = append(out, addr)
+		}
+		return out, nil
+	}
 	sgID, err := c.resolveSecurityGroupID(ctx, t)
 	if err != nil {
 		return nil, err
@@ -258,6 +345,36 @@ func (c *Client) ListRules(ctx context.Context, t cloud.Target) ([]string, error
 }
 
 func (c *Client) ListSecurityGroupRules(ctx context.Context, t cloud.Target) ([]cloud.SecurityGroupRule, error) {
+	if t.Kind == "lighthouse" {
+		rules, err := c.describeLighthouseFirewallRules(ctx, c.targetRegion(t), t.ID)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]cloud.SecurityGroupRule, 0, len(rules))
+		for idx, r := range rules {
+			if r == nil {
+				continue
+			}
+			addr := strVal(r.CidrBlock)
+			if addr == "" {
+				addr = strVal(r.Ipv6CidrBlock)
+			}
+			desc := strVal(r.FirewallRuleDescription)
+			if desc == "" {
+				desc = strVal(r.AppType)
+			}
+			out = append(out, cloud.SecurityGroupRule{
+				ID:          strconv.Itoa(idx + 1),
+				Direction:   "ingress",
+				Policy:      strings.ToLower(strVal(r.Action)),
+				Protocol:    strVal(r.Protocol),
+				Ports:       strVal(r.Port),
+				Source:      addr,
+				Description: desc,
+			})
+		}
+		return out, nil
+	}
 	sgID, err := c.resolveSecurityGroupID(ctx, t)
 	if err != nil {
 		return nil, err
@@ -300,7 +417,7 @@ func (c *Client) ListSecurityGroupRules(ctx context.Context, t cloud.Target) ([]
 }
 
 func targetPolicySpec(t cloud.Target) (protocol, port string) {
-	if t.Kind != "ecs" {
+	if !cloud.IsFirewallRuleKind(t.Kind) {
 		return "ALL", "ALL"
 	}
 	protocol = strings.ToUpper(strings.TrimSpace(t.Protocol))
@@ -323,10 +440,116 @@ func targetPolicySpec(t cloud.Target) (protocol, port string) {
 	return protocol, port
 }
 
+func (c *Client) addLighthouseIP(ctx context.Context, t cloud.Target, cidr string) error {
+	if t.ID == "" {
+		return errors.New("实例 ID 不能为空")
+	}
+	region := c.targetRegion(t)
+	protocol, port := targetPolicySpec(t)
+	rules, err := c.describeLighthouseFirewallRules(ctx, region, t.ID)
+	if err != nil {
+		return err
+	}
+	isV6 := strings.Contains(cidr, ":")
+	for _, r := range rules {
+		if r == nil || !strings.EqualFold(strVal(r.Action), "ACCEPT") {
+			continue
+		}
+		existing := strVal(r.CidrBlock)
+		if isV6 {
+			existing = strVal(r.Ipv6CidrBlock)
+		}
+		if strings.EqualFold(existing, cidr) && strings.EqualFold(strVal(r.Protocol), protocol) && strings.EqualFold(strVal(r.Port), port) {
+			return nil
+		}
+	}
+	rule := &lighthouse.FirewallRule{
+		Protocol:                common.StringPtr(protocol),
+		Port:                    common.StringPtr(port),
+		Action:                  common.StringPtr("ACCEPT"),
+		FirewallRuleDescription: common.StringPtr("yuntools"),
+	}
+	if isV6 {
+		rule.Ipv6CidrBlock = common.StringPtr(cidr)
+	} else {
+		rule.CidrBlock = common.StringPtr(cidr)
+	}
+	lc, err := c.lighthouseClient(region)
+	if err != nil {
+		return err
+	}
+	req := lighthouse.NewCreateFirewallRulesRequest()
+	req.InstanceId = common.StringPtr(t.ID)
+	req.FirewallRules = []*lighthouse.FirewallRule{rule}
+	_, err = lc.CreateFirewallRulesWithContext(ctx, req)
+	return err
+}
+
+func (c *Client) syncLighthouseIP(ctx context.Context, t cloud.Target, cidr string, store cloud.SecretStore) error {
+	key := c.ownershipKey(t, t.ID)
+	var prev string
+	if b, err := store.Get(key); err == nil {
+		prev = strings.TrimSpace(string(b))
+	}
+	if err := c.addLighthouseIP(ctx, t, cidr); err != nil {
+		return err
+	}
+	if err := store.Put(key, []byte(cidr)); err != nil {
+		return err
+	}
+	if prev == "" || strings.EqualFold(prev, cidr) {
+		return nil
+	}
+	region := c.targetRegion(t)
+	protocol, port := targetPolicySpec(t)
+	rules, err := c.describeLighthouseFirewallRules(ctx, region, t.ID)
+	if err != nil {
+		return err
+	}
+	isV6 := strings.Contains(prev, ":")
+	for _, r := range rules {
+		if r == nil {
+			continue
+		}
+		existing := strVal(r.CidrBlock)
+		if isV6 {
+			existing = strVal(r.Ipv6CidrBlock)
+		}
+		if strings.EqualFold(existing, prev) && strings.EqualFold(strVal(r.Protocol), protocol) && strings.EqualFold(strVal(r.Port), port) && strVal(r.FirewallRuleDescription) == "yuntools" {
+			lc, err := c.lighthouseClient(region)
+			if err != nil {
+				return err
+			}
+			delRule := &lighthouse.FirewallRule{
+				Protocol:                common.StringPtr(strVal(r.Protocol)),
+				Port:                    common.StringPtr(strVal(r.Port)),
+				Action:                  common.StringPtr(strVal(r.Action)),
+				FirewallRuleDescription: common.StringPtr(strVal(r.FirewallRuleDescription)),
+			}
+			if isV6 {
+				delRule.Ipv6CidrBlock = common.StringPtr(prev)
+			} else {
+				delRule.CidrBlock = common.StringPtr(prev)
+			}
+			delReq := lighthouse.NewDeleteFirewallRulesRequest()
+			delReq.InstanceId = common.StringPtr(t.ID)
+			delReq.FirewallRules = []*lighthouse.FirewallRule{delRule}
+			if _, err := lc.DeleteFirewallRulesWithContext(ctx, delReq); err != nil {
+				return fmt.Errorf("已添加新 IP，但清理旧规则 %s 失败: %w", prev, err)
+			}
+			break
+		}
+	}
+	return nil
+}
+
 func (c *Client) AddIP(ctx context.Context, t cloud.Target, ip string) error {
 	cidr, err := normalizeWhitelistCIDR(ip)
 	if err != nil {
 		return err
+	}
+	if t.Kind == "lighthouse" {
+		return c.addLighthouseIP(ctx, t, cidr)
 	}
 	sgID, err := c.resolveSecurityGroupID(ctx, t)
 	if err != nil {
@@ -388,6 +611,9 @@ func (c *Client) SyncIP(ctx context.Context, t cloud.Target, ip string, store cl
 	cidr, err := normalizeWhitelistCIDR(ip)
 	if err != nil {
 		return err
+	}
+	if t.Kind == "lighthouse" {
+		return c.syncLighthouseIP(ctx, t, cidr, store)
 	}
 	sgID, err := c.resolveSecurityGroupID(ctx, t)
 	if err != nil {

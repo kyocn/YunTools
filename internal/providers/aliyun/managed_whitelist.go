@@ -141,9 +141,12 @@ func (c *Client) SyncIP(ctx context.Context, t cloud.Target, value string, store
 	if t.Group == "" {
 		t.Group = "default"
 	}
-	if t.Kind == "ecs" {
+	if cloud.IsFirewallRuleKind(t.Kind) {
 		if err = validatePorts(t); err != nil {
 			return err
+		}
+		if t.Kind == "lighthouse" && !ip.Is4() {
+			return errors.New("阿里云轻量应用服务器防火墙仅支持 IPv4 地址")
 		}
 	} else if !ip.Is4() {
 		return errors.New("managed RDS/Redis whitelists require an IPv4 address")
@@ -176,11 +179,14 @@ func (c *Client) SyncIP(ctx context.Context, t cloud.Target, value string, store
 	if t.Kind == "ecs" {
 		return c.syncManagedECS(ctx, t, ip, store, key, j)
 	}
+	if t.Kind == "lighthouse" {
+		return c.syncManagedLighthouse(ctx, t, ip, store, key, j)
+	}
 	return c.syncManagedGroup(ctx, t, ip, store, key, j)
 }
 func (c *Client) validateManagedJournal(t cloud.Target, j *managedJournal) error {
 	invalid := errors.New("managed whitelist ownership journal is invalid; refusing cloud changes")
-	if t.Kind != "ecs" && j.Group != "" && j.Group != managedGroup(t.ConfigID, j.Scope) {
+	if !cloud.IsFirewallRuleKind(t.Kind) && j.Group != "" && j.Group != managedGroup(t.ConfigID, j.Scope) {
 		return invalid
 	}
 	for _, e := range j.Entries {
@@ -188,7 +194,7 @@ func (c *Client) validateManagedJournal(t cloud.Target, j *managedJournal) error
 		if err != nil || ip.String() != e.IP {
 			return invalid
 		}
-		if t.Kind == "ecs" {
+		if cloud.IsFirewallRuleKind(t.Kind) {
 			prefix := managedMarker(t.ConfigID, j.Scope, "")
 			if e.RuleID == "" || !strings.HasPrefix(e.Marker, prefix) || !managedIDPattern.MatchString(strings.TrimPrefix(e.Marker, prefix)) {
 				return invalid
@@ -202,7 +208,7 @@ func (c *Client) validateManagedJournal(t cloud.Target, j *managedJournal) error
 		if err != nil || ip.String() != p.IP {
 			return invalid
 		}
-		if t.Kind == "ecs" {
+		if cloud.IsFirewallRuleKind(t.Kind) {
 			if !managedIDPattern.MatchString(p.Token) || p.Marker != managedMarker(t.ConfigID, j.Scope, p.Token) {
 				return invalid
 			}
@@ -376,6 +382,114 @@ func (c *Client) finishManagedECSAdd(ctx context.Context, t cloud.Target, store 
 		return rules, saveManaged(ctx, store, key, j)
 	}
 	return nil, errors.New("new managed security-group rule is not visible; old rules retained")
+}
+
+func (c *Client) syncManagedLighthouse(ctx context.Context, t cloud.Target, ip netip.Addr, store cloud.SecretStore, key string, j *managedJournal) error {
+	rules, err := c.lighthouseFirewallRules(ctx, t)
+	if err != nil {
+		return err
+	}
+	matchesLighthouse := func(r swasFirewallRule, addr netip.Addr) bool {
+		return strings.EqualFold(r.RuleProtocol, t.Protocol) && r.Port == t.Ports && hasIP([]string{r.SourceCidrIp}, addr)
+	}
+	if j.Pending != nil {
+		pendingIP := netip.MustParseAddr(j.Pending.IP)
+		recovered := false
+		for _, r := range rules {
+			if r.Remark == j.Pending.Marker && r.RuleId != "" && matchesLighthouse(r, pendingIP) {
+				j.Entries = append(j.Entries, managedEntry{IP: j.Pending.IP, RuleID: r.RuleId, Marker: j.Pending.Marker})
+				j.Pending = nil
+				recovered = true
+				break
+			}
+		}
+		if !recovered {
+			for _, r := range rules {
+				if matchesLighthouse(r, pendingIP) {
+					j.Pending = nil
+					recovered = true
+					break
+				}
+			}
+		}
+		if recovered {
+			if err = saveManaged(ctx, store, key, j); err != nil {
+				return err
+			}
+		}
+	}
+	hasWanted := false
+	for _, r := range rules {
+		if matchesLighthouse(r, ip) {
+			hasWanted = true
+			break
+		}
+	}
+	if !hasWanted {
+		var token [16]byte
+		if _, err = rand.Read(token[:]); err != nil {
+			return err
+		}
+		nonce := hex.EncodeToString(token[:])
+		marker := managedMarker(t.ConfigID, j.Scope, nonce)
+		j.Pending = &managedPending{IP: ip.String(), Token: nonce, Marker: marker}
+		if err = saveManaged(ctx, store, key, j); err != nil {
+			return err
+		}
+		p, _ := c.targetParams(t)
+		p["RuleProtocol"] = strings.ToUpper(t.Protocol)
+		p["Port"] = t.Ports
+		p["SourceCidrIp"] = ip.String() + "/32"
+		p["Remark"] = marker
+		if err = c.managedCall(ctx, t, "CreateFirewallRule", p); err != nil {
+			return err
+		}
+		rules, err = c.lighthouseFirewallRules(ctx, t)
+		if err != nil {
+			return err
+		}
+		added := false
+		for _, r := range rules {
+			if r.Remark == marker && r.RuleId != "" && matchesLighthouse(r, ip) {
+				j.Entries = append(j.Entries, managedEntry{IP: ip.String(), RuleID: r.RuleId, Marker: marker})
+				j.Pending = nil
+				added = true
+				break
+			}
+		}
+		if !added {
+			return errors.New("new managed firewall rule is not visible; old rules retained")
+		}
+		if err = saveManaged(ctx, store, key, j); err != nil {
+			return err
+		}
+	} else if j.Pending != nil {
+		j.Pending = nil
+		if err = saveManaged(ctx, store, key, j); err != nil {
+			return err
+		}
+	}
+	for i := len(j.Entries) - 1; i >= 0; i-- {
+		old := j.Entries[i]
+		if old.IP == ip.String() {
+			continue
+		}
+		for _, r := range rules {
+			if r.RuleId == old.RuleID && r.Remark == old.Marker {
+				p, _ := c.targetParams(t)
+				p["RuleId"] = old.RuleID
+				if err = c.managedCall(ctx, t, "DeleteFirewallRule", p); err != nil {
+					return err
+				}
+				break
+			}
+		}
+		j.Entries = append(j.Entries[:i], j.Entries[i+1:]...)
+		if err = saveManaged(ctx, store, key, j); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type managedIPGroup struct {

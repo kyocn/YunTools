@@ -84,19 +84,19 @@ func (a *App) refreshTargets() {
 	p, e := a.current()
 	if e != nil {
 		a.targetDiscovery.failed = true
-		a.targetDiscovery.message = "请先添加并选择云账号，再加载资源。"
+		a.targetDiscovery.message = "先添加并选择云账号，再加载。"
 		return
 	}
 	kind, region := a.resourceKind, a.region
 	if region == "" {
 		a.targetDiscovery.failed = true
-		a.targetDiscovery.message = "请先选择资源所在地域，再加载。地域要和实例实际所在地一致。"
+		a.targetDiscovery.message = "先选资源所在地域。要和实例实际所在地一致。"
 		return
 	}
 	scope, request := a.targetDiscovery.scope, a.targetDiscovery.request
 	label := resourceRegionNameForProvider(p.Provider, region) + " · " + resourceKindNameForProvider(p.Provider, kind)
 	a.targetDiscovery.loading = true
-	a.targetDiscovery.message = "正在加载 " + label + "，请稍候…"
+	a.targetDiscovery.message = "正在加载 " + label + "…"
 	a.asyncGlobal(func(ctx context.Context) (func(), error) {
 		w, e := a.p.Whitelist(p)
 		var ts []cloud.Target
@@ -110,12 +110,12 @@ func (a *App) refreshTargets() {
 			a.targetDiscovery.loading = false
 			if e != nil {
 				a.targetDiscovery.failed = true
-				a.targetDiscovery.message = label + "：加载失败。请检查网络、账号权限与地域后重试。\n" + a.safeError(e)
+				a.targetDiscovery.message = label + "：加载失败。看一下网络、权限和地域。\n" + a.safeError(e)
 				return
 			}
 			a.targets = ts
 			if len(ts) == 0 {
-				a.targetDiscovery.message = label + "：未找到资源。请核对地域和账号；已配置目标不会受影响。"
+				a.targetDiscovery.message = label + "：未找到资源。请核对地域和账号。已保存的目标不受影响。"
 			} else {
 				a.targetDiscovery.message = fmt.Sprintf("%s：已加载 %d 项资源。", label, len(ts))
 			}
@@ -691,7 +691,7 @@ func (a *App) autoTick() {
 	}
 }
 func (a *App) viewRules(t cloud.Target) {
-	if t.Automatic && t.Kind != "ecs" {
+	if t.Automatic && !cloud.IsFirewallRuleKind(t.Kind) {
 		t.Group = ""
 	}
 	a.openRuleDetails(t)
@@ -724,7 +724,7 @@ func (a *App) cleanupCertificates() {
 	}
 	a.async(func(ctx context.Context) (func(), error) {
 		e := a.certs.Cleanup(ctx, p)
-		return func() { a.notice = "已检查并清理本工具拥有的验证 TXT" }, e
+		return func() { a.notice = "已清掉这里加的验证 TXT" }, e
 	})
 }
 func parentPrefix(s string) string {

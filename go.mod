@@ -9,7 +9,7 @@ require (
 	github.com/go-acme/lego/v4 v4.35.2
 	github.com/qiniu/go-sdk/v7 v7.30.1
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/cdb v1.3.212
-	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common v1.3.212
+	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common v1.3.213
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/dnspod v1.3.131
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/redis v1.3.212
 	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/vpc v1.3.212
@@ -34,6 +34,7 @@ require (
 	github.com/modern-go/reflect2 v1.0.3-0.20250322232337-35a7c28c31ee // indirect
 	github.com/mozillazg/go-httpheader v0.2.1 // indirect
 	github.com/opentracing/opentracing-go v1.2.1-0.20220228012449-10b1cf09e00b // indirect
+	github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/lighthouse v1.3.213 // indirect
 	golang.org/x/crypto v0.57.0 // indirect
 	golang.org/x/image v0.46.0 // indirect
 	golang.org/x/mod v0.41.0 // indirect

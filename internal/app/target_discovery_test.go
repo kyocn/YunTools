@@ -173,7 +173,7 @@ func TestDiscoveryFailureEndsLoadingAndExplainsActualQuery(t *testing.T) {
 	}
 	tt := ui.NewTester(a.View, 1280, 900)
 	tt.Frame()
-	if !tt.HasText("加载失败") || !tt.HasText("上海（cn-shanghai）") || !tt.HasText("权限与地域后重试") {
+	if !tt.HasText("加载失败") || !tt.HasText("上海（cn-shanghai）") || !tt.HasText("权限和地域") {
 		t.Fatal("failure has no actionable query-specific feedback")
 	}
 }

@@ -519,7 +519,7 @@ func (a *App) submitTransfer(kind string, p cloud.Account, tr cloud.Transfer) {
 		a.err = a.safeError(e)
 	} else {
 		a.showTasks = true
-		a.notice = "任务已加入传输中心"
+		a.notice = "已加到任务中心"
 	}
 }
 

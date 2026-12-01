@@ -28,7 +28,6 @@ func dnsRecordCell(c *ui.Context, column int) ui.Element {
 
 func (a *App) dnsRecordTable(c *ui.Context, records []cloud.Record) {
 	p := theme.Colors(a.dark)
-	ui.Text(c, "主机记录是域名前缀，@ 表示根域名。悬停可查看完整内容，选中文字可复制。").FontSize(11).TextColor(p.Muted)
 	ui.Scroll(c).Grow(1).FillWidth().Background(p.Card).Border(1, p.Line).Radius(10).Children(func() {
 		ui.Column(c).FillWidth().MinWidth(0).Children(func() {
 			ui.Row(c).FillWidth().Height(38).Padding(0, 14).Gap(12).AlignItems(ui.Center).Background(p.Sidebar.Alpha(.55)).Children(func() {

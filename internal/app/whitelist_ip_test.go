@@ -207,7 +207,7 @@ func TestWhitelistIPFormFitsAndShowsMode(t *testing.T) {
 		a.editWhitelistTarget(a.rules[0])
 		tt := ui.NewTester(a.View, 960, height)
 		tt.Frame()
-		for _, label := range []string{"指定 IP（可选）", "自动跟随公网 IP（替换本工具管理的旧 IP）", "保存", "取消"} {
+		for _, label := range []string{"指定 IP（可选）", "自动跟随公网 IP", "保存", "取消"} {
 			rect, ok := tt.Find(label)
 			if !ok || rect.Y < 0 || rect.Y+rect.H > float32(height) {
 				t.Fatalf("%s not visible at height %d: %+v", label, height, rect)

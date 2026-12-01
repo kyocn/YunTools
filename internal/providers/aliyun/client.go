@@ -99,6 +99,10 @@ func (c *Client) rpc(ctx context.Context, product, action string, params map[str
 		req.Product = "Ecs"
 		req.Version = "2014-05-26"
 		req.Domain = publicEndpoint("ecs", region)
+	case "lighthouse":
+		req.Product = "SWAS-Open"
+		req.Version = "2020-06-01"
+		req.Domain = publicEndpoint("swas", region)
 	default:
 		return errors.New("unsupported cloud service")
 	}
@@ -117,7 +121,7 @@ func (c *Client) rpc(ctx context.Context, product, action string, params map[str
 				return fmt.Errorf("%s: %w", action, cloud.ErrNotFound)
 			}
 			if strings.HasPrefix(code, "Forbidden") || code == "NoPermission" {
-				prefix := map[string]string{"ecs": "ecs", "rds": "rds", "redis": "kvstore", "dns": "alidns"}[product]
+				prefix := map[string]string{"ecs": "ecs", "rds": "rds", "redis": "kvstore", "dns": "alidns", "lighthouse": "swas-open"}[product]
 				return fmt.Errorf("%s: %s。请核对 RAM 权限 %s:%s、授权资源范围及显式 Deny 策略。", action, code, prefix, action)
 			}
 			return fmt.Errorf("%s: %s", action, code)
@@ -148,6 +152,8 @@ func (c *Client) targetParams(t cloud.Target) (map[string]string, error) {
 		p["InstanceId"] = t.ID
 	case "ecs":
 		p["SecurityGroupId"] = t.ID
+	case "lighthouse":
+		p["InstanceId"] = t.ID
 	default:
 		return nil, errors.New("unsupported whitelist kind")
 	}

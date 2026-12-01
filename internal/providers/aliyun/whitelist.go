@@ -23,7 +23,7 @@ func (c *Client) ListTargets(ctx context.Context, kind, region string) ([]cloud.
 		return nil, errors.New("invalid region")
 	}
 	var out []cloud.Target
-	action := map[string]string{"rds": "DescribeDBInstances", "redis": "DescribeInstances", "ecs": "DescribeSecurityGroups"}[kind]
+	action := map[string]string{"rds": "DescribeDBInstances", "redis": "DescribeInstances", "ecs": "DescribeSecurityGroups", "lighthouse": "ListInstances"}[kind]
 	if action == "" {
 		return nil, errors.New("unsupported whitelist kind")
 	}
@@ -39,6 +39,23 @@ func (c *Client) ListTargets(ctx context.Context, kind, region string) ([]cloud.
 			SecurityGroups struct {
 				SecurityGroup []struct{ SecurityGroupId, SecurityGroupName, CreationTime string }
 			}
+		}
+		var swas struct {
+			TotalCount int
+			Instances  []struct{ InstanceId, InstanceName, CreationTime string }
+		}
+		if kind == "lighthouse" {
+			if err := c.call(ctx, kind, action, map[string]string{"RegionId": region, "PageNumber": strconv.Itoa(page), "PageSize": "100"}, &swas); err != nil {
+				return nil, err
+			}
+			before := len(out)
+			for _, v := range swas.Instances {
+				out = append(out, cloud.Target{AccountID: c.account.ID, Kind: kind, ID: v.InstanceId, Name: v.InstanceName, Region: region, Group: "default", Created: parseCloudTime(v.CreationTime)})
+			}
+			if len(out) == before || len(out) >= swas.TotalCount {
+				break
+			}
+			continue
 		}
 		if err := c.call(ctx, kind, action, map[string]string{"RegionId": region, "PageNumber": strconv.Itoa(page), "PageSize": "100"}, &r); err != nil {
 			return nil, err
@@ -119,7 +136,58 @@ func ruleAddresses(cidr, ipv6, group, prefix string) string {
 	return strings.Join(parts, " · ")
 }
 
+type swasFirewallRule struct {
+	RuleId, RuleProtocol, Port, SourceCidrIp, Policy, Remark string
+}
+
+func (c *Client) lighthouseFirewallRules(ctx context.Context, t cloud.Target) ([]swasFirewallRule, error) {
+	p, err := c.targetParams(t)
+	if err != nil {
+		return nil, err
+	}
+	p["PageSize"] = "100"
+	var out []swasFirewallRule
+	for page := 1; ; page++ {
+		p["PageNumber"] = strconv.Itoa(page)
+		var r struct {
+			TotalCount    int
+			FirewallRules []swasFirewallRule
+		}
+		if err = c.call(ctx, "lighthouse", "ListFirewallRules", p, &r); err != nil {
+			return nil, err
+		}
+		out = append(out, r.FirewallRules...)
+		if len(r.FirewallRules) == 0 || len(out) >= r.TotalCount {
+			break
+		}
+	}
+	return out, nil
+}
+
 func (c *Client) ListSecurityGroupRules(ctx context.Context, t cloud.Target) ([]cloud.SecurityGroupRule, error) {
+	if t.Kind == "lighthouse" {
+		rules, err := c.lighthouseFirewallRules(ctx, t)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]cloud.SecurityGroupRule, 0, len(rules))
+		for _, r := range rules {
+			policy := strings.ToLower(r.Policy)
+			if policy == "" {
+				policy = "accept"
+			}
+			out = append(out, cloud.SecurityGroupRule{
+				ID:          r.RuleId,
+				Direction:   "ingress",
+				Policy:      policy,
+				Protocol:    r.RuleProtocol,
+				Ports:       r.Port,
+				Source:      r.SourceCidrIp,
+				Description: r.Remark,
+			})
+		}
+		return out, nil
+	}
 	if t.Kind != "ecs" {
 		return nil, errors.New("请选择 ECS 安全组查看详细规则")
 	}
@@ -183,6 +251,18 @@ func (c *Client) ListRules(ctx context.Context, t cloud.Target) ([]string, error
 			}
 			out = append(out, fmt.Sprintf("%s %s %s %s", r.Policy, r.IpProtocol, r.PortRange, source))
 		}
+	case "lighthouse":
+		rules, err := c.lighthouseFirewallRules(ctx, t)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rules {
+			policy := r.Policy
+			if policy == "" {
+				policy = "Accept"
+			}
+			out = append(out, fmt.Sprintf("%s %s %s %s", policy, r.RuleProtocol, r.Port, r.SourceCidrIp))
+		}
 	}
 	return out, nil
 }
@@ -230,6 +310,42 @@ func (c *Client) AddIP(ctx context.Context, t cloud.Target, value string) error 
 	}
 	if t.Group == "" {
 		t.Group = "default"
+	}
+	if t.Kind == "lighthouse" {
+		if err = validatePorts(t); err != nil {
+			return err
+		}
+		if !ip.Is4() {
+			return errors.New("阿里云轻量应用服务器防火墙仅支持 IPv4 地址")
+		}
+		before, err := c.lighthouseFirewallRules(ctx, t)
+		if err != nil {
+			return err
+		}
+		cidr := ip.String() + "/32"
+		for _, r := range before {
+			if strings.EqualFold(r.RuleProtocol, t.Protocol) && r.Port == t.Ports && hasIP([]string{r.SourceCidrIp}, ip) {
+				return nil
+			}
+		}
+		p["RuleProtocol"] = strings.ToUpper(t.Protocol)
+		p["Port"] = t.Ports
+		p["SourceCidrIp"] = cidr
+		p["Remark"] = "YunTools appended IP"
+		var result map[string]any
+		if err = c.call(ctx, "lighthouse", "CreateFirewallRule", p, &result); err != nil {
+			return err
+		}
+		after, err := c.lighthouseFirewallRules(ctx, t)
+		if err != nil {
+			return err
+		}
+		for _, r := range after {
+			if strings.EqualFold(r.RuleProtocol, t.Protocol) && r.Port == t.Ports && hasIP([]string{r.SourceCidrIp}, ip) {
+				return nil
+			}
+		}
+		return errors.New("appended firewall rule is not visible")
 	}
 	if t.Kind == "ecs" {
 		if err = validatePorts(t); err != nil {

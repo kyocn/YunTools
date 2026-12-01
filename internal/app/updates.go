@@ -30,7 +30,7 @@ func (a *App) updateSettings(c *ui.Context) {
 			ui.Text(c, "更新来源 · GitHub Releases / "+status.Repository).FontSize(12).TextColor(p.Muted)
 		}
 		if !status.Enabled {
-			ui.Text(c, "当前运行方式不支持自动安装更新，请使用正式打包版本。").FontSize(12).TextColor(p.Muted)
+			ui.Text(c, "这个运行方式不能安装更新。").FontSize(12).TextColor(p.Muted)
 		} else {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(16).Children(func() {
 				automatic := status.Automatic
@@ -43,10 +43,9 @@ func (a *App) updateSettings(c *ui.Context) {
 				}
 				ui.Text(c, last).FontSize(11).TextColor(p.Muted)
 			})
-			ui.Text(c, "启动后检查，运行期间每天检查一次。发现新版本后可查看更新说明并安装，下载过程显示进度。").FontSize(12).TextColor(p.Muted)
 		}
 		if status.AvailableVersion != "" {
-			ui.Text(c, "发现新版本 v"+status.AvailableVersion+"，点击“检查更新”查看详情。").FontSize(12).TextColor(p.Accent)
+			ui.Text(c, "有新版本 v"+status.AvailableVersion+"。").FontSize(12).TextColor(p.Accent)
 		}
 	})
 }

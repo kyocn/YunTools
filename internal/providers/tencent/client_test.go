@@ -47,4 +47,8 @@ func TestNormalizeRecordAndWhitelist(t *testing.T) {
 	if proto != "TCP" || port != "8000-9000" {
 		t.Fatalf("unexpected range spec: %s %s", proto, port)
 	}
+	proto, port = targetPolicySpec(cloud.Target{Kind: "lighthouse", Protocol: "tcp", Ports: "8090/8090"})
+	if proto != "TCP" || port != "8090" {
+		t.Fatalf("unexpected lighthouse spec: %s %s", proto, port)
+	}
 }

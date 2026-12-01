@@ -10,6 +10,7 @@ import (
 	"github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common"
 	"github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/common/profile"
 	dnspod "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/dnspod/v20210323"
+	lighthouse "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/lighthouse/v20200324"
 	redis "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/redis/v20180412"
 	vpc "github.com/tencentcloud/tencentcloud-sdk-go/tencentcloud/vpc/v20170312"
 	"yuntools/internal/cloud"
@@ -55,6 +56,10 @@ func (c *Client) redisClient(region string) (*redis.Client, error) {
 
 func (c *Client) vpcClient(region string) (*vpc.Client, error) {
 	return vpc.NewClient(c.cred, region, profile.NewClientProfile())
+}
+
+func (c *Client) lighthouseClient(region string) (*lighthouse.Client, error) {
+	return lighthouse.NewClient(c.cred, region, profile.NewClientProfile())
 }
 
 var shanghaiLoc = time.FixedZone("CST", 8*3600)

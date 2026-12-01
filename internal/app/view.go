@@ -115,9 +115,9 @@ func (a *App) sidebar(c *ui.Context) {
 				ui.Text(c, a.capabilitySummary()).FontSize(11).TextColor(p.Muted).Grow(1)
 			})
 			if a.locked {
-				ui.Text(c, "先解锁保险库，再选择账号。").FontSize(11).TextColor(p.Muted)
+				ui.Text(c, "先解锁。").FontSize(11).TextColor(p.Muted)
 			} else if len(a.profiles) == 0 {
-				ui.Text(c, "还没有云账号。添加后即可开始。").FontSize(11).TextColor(p.Muted)
+				ui.Text(c, "还没有账号。").FontSize(11).TextColor(p.Muted)
 			} else {
 				labels := accountMenuLabels(a.profiles)
 				current := ""
@@ -144,7 +144,7 @@ func (a *App) sidebar(c *ui.Context) {
 			available := a.navAvailable(item.id)
 			b := ui.ButtonBase(c.Key(item.id)).Label(item.label).FillWidth().Height(40).Radius(8).Padding(0, 8).AlignItems(ui.Center)
 			if !available {
-				b.Tooltip(cloud.ProviderDisplayName(a.currentProvider()) + "目前只支持对象存储，点进去可以切换账号")
+				b.Tooltip(cloud.ProviderDisplayName(a.currentProvider()) + "没有这项，只有对象存储")
 			}
 			if a.page == item.id {
 				b.Background(item.tint.Alpha(.14))
@@ -168,7 +168,7 @@ func (a *App) sidebar(c *ui.Context) {
 		ui.Box(c).Height(1).FillWidth().Background(p.Line)
 		ui.Row(c).Padding(4, 8).Gap(8).AlignItems(ui.Center).Children(func() {
 			dot(c, map[bool]ui.Color{true: p.Muted, false: p.Green}[a.locked])
-			ui.Text(c, "密钥只保存在这台电脑").FontSize(11).TextColor(p.Muted).Grow(1)
+			ui.Text(c, "密钥在本机").FontSize(11).TextColor(p.Muted).Grow(1)
 		})
 		a.navButton(c, p, navItem{id: "accounts", label: "云账号", icon: "cloud-line", tint: p.Accent})
 	})
@@ -179,7 +179,7 @@ func (a *App) tabbar(c *ui.Context) {
 	ui.ScrollHorizontal(c).Height(38).Shrink(0).FillWidth().Background(p.Sidebar.Alpha(.5)).Border(1, p.Line).Children(func() {
 		ui.Row(c).Padding(4, 12).Gap(6).Children(func() {
 			if len(a.tabs) == 0 {
-				ui.Text(c, "工作空间 / "+pageTitle(a.page)).FontSize(11).TextColor(p.Muted).Padding(6, 8)
+				ui.Text(c, pageTitle(a.page)).FontSize(11).TextColor(p.Muted).Padding(6, 8)
 			}
 			for i, t := range a.tabs {
 				i, t := i, t
@@ -295,9 +295,8 @@ func (a *App) unlockScreen(c *ui.Context) {
 			ui.Box(c).Size(72, 72).Radius(20).Background(p.Accent).Center().Children(func() {
 				ui.Icon(c, icons.Get("shield-check-line")).Size(32, 32).TextColor(ui.Hex("#FFFFFF"))
 			})
-			ui.Text(c, "已保存的账号尚未解锁").FontSize(22).FontWeight(650)
-			ui.Text(c, "密钥仍是加密的。授权系统钥匙串之后，才能查看云账号和管理资源。").MaxWidth(440).FontSize(13).TextColor(p.Muted)
-			ui.Text(c, "当前外观："+a.appearanceLabel()+"。授权页和进入后的主界面使用同一种外观。").MaxWidth(440).FontSize(12).TextColor(p.Muted)
+			ui.Text(c, "账号已锁定").FontSize(22).FontWeight(650)
+			ui.Text(c, "允许钥匙串访问后，才能看已保存的云账号。").MaxWidth(440).FontSize(13).TextColor(p.Muted)
 			label := "授权并解锁"
 			if a.busy > 0 {
 				label = "正在等待授权…"
@@ -322,7 +321,9 @@ func (a *App) heading(c *ui.Context, title, subtitle string, actions func()) {
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
 		ui.Column(c).Grow(1).Gap(6).Children(func() {
 			ui.Text(c, title).FontSize(22).FontWeight(650)
-			ui.Text(c, subtitle).FontSize(12).TextColor(p.Muted)
+			if subtitle != "" {
+				ui.Text(c, subtitle).FontSize(12).TextColor(p.Muted)
+			}
 		})
 		if actions != nil {
 			actions()
@@ -331,7 +332,7 @@ func (a *App) heading(c *ui.Context, title, subtitle string, actions func()) {
 }
 func (a *App) overview(c *ui.Context) {
 	p := theme.Colors(a.dark)
-	a.heading(c, "从这里开始", "管理存储、访问权限、域名和证书。密钥只保存在这台电脑上。", func() {
+	a.heading(c, "概览", "", func() {
 		if primary(c, "添加云账号", false) {
 			a.editAccount(cloud.Account{})
 		}
@@ -355,30 +356,25 @@ func (a *App) overview(c *ui.Context) {
 			})
 		}
 	})
-	ui.Text(c, "开始工作").FontSize(15).FontWeight(600).Margin(8, 0, 0, 0)
+	ui.Text(c, "常用").FontSize(15).FontWeight(600).Margin(8, 0, 0, 0)
 	ui.Row(c).FillWidth().Gap(14).Children(func() {
 		for _, m := range []struct {
-			id, title, body, icon string
-			tint                  ui.Color
+			id, title, icon string
+			tint            ui.Color
 		}{
-			{"oss", "对象存储", "浏览空间、上传和下载文件。\n阿里云、腾讯云、七牛云都可以。", "box-3-line", p.Orange},
-			{"whitelist", "访问白名单", "把当前公网 IP 放行到数据库或安全组。\n阿里云和腾讯云可用。", "shield-check-line", p.Green},
-			{"dns", "域名与证书", "添加解析记录，或申请证书。\n已有记录不会被修改。", "global-line", ui.Hex("#14A3BE")},
+			{"oss", "对象存储", "box-3-line", p.Orange},
+			{"whitelist", "访问白名单", "shield-check-line", p.Green},
+			{"dns", "域名与证书", "global-line", ui.Hex("#14A3BE")},
 		} {
 			m := m
 			card(c).Grow(1).Padding(18).Gap(12).Children(func() {
 				navTile(c, m.icon, m.tint, true)
 				ui.Text(c, m.title).FontSize(16).FontWeight(600)
-				ui.Text(c, m.body).FontSize(12).TextColor(p.Muted)
 				if ui.Button(c, "进入"+m.title).Radius(999).AlignSelf(ui.Start).Clicked() {
 					a.openPage(m.id)
 				}
 			})
 		}
-	})
-	card(c).FillWidth().Padding(16, 18).Gap(6).Children(func() {
-		ui.Text(c, "改之前会再问你一次").FontSize(13).Bold()
-		ui.Text(c, "删除文件和移除账号都会先确认。域名记录只增加、不修改。证书清理只动本工具自己创建的验证记录。").FontSize(12).TextColor(p.Muted)
 	})
 }
 func (a *App) empty(c *ui.Context, icon, title, body string) {
@@ -386,7 +382,9 @@ func (a *App) empty(c *ui.Context, icon, title, body string) {
 	ui.Column(c).Grow(1).FillWidth().Center().Gap(12).Children(func() {
 		ui.Box(c).Size(62, 62).Radius(18).Background(p.Accent.Alpha(.1)).Center().Children(func() { ui.Icon(c, icons.Get(icon)).Size(28, 28).TextColor(p.Accent) })
 		ui.Text(c, title).FontSize(17).FontWeight(600)
-		ui.Text(c, body).FontSize(12).TextColor(p.Muted)
+		if body != "" {
+			ui.Text(c, body).FontSize(12).TextColor(p.Muted)
+		}
 	})
 }
 func (a *App) toolbar(c *ui.Context, fn func()) {
@@ -395,7 +393,7 @@ func (a *App) toolbar(c *ui.Context, fn func()) {
 }
 func (a *App) ossPage(c *ui.Context) {
 	p := theme.Colors(a.dark)
-	subtitle := "先选一个存储空间，再管理里面的文件。"
+	subtitle := ""
 	if a.bucket != "" {
 		subtitle = "当前位置 " + cloud.ProviderStorageScheme(a.currentProvider()) + "://" + a.bucket + "/" + a.prefix
 	}
@@ -423,16 +421,16 @@ func (a *App) ossPage(c *ui.Context) {
 				}
 				a.refreshOSS(false)
 			})
-			if ui.Button(c, "上传文件夹").Tooltip("按文件夹里的相对路径上传，同名文件会覆盖").Clicked() {
+			if ui.Button(c, "上传文件夹").Tooltip("同名文件会覆盖").Clicked() {
 				a.pickUploads(true)
 			}
-			if ui.Button(c, "新建文件夹").Tooltip("创建一个空文件夹占位").Clicked() {
+			if ui.Button(c, "新建文件夹").Clicked() {
 				a.newForm("directory", "新建文件夹", map[string]string{"key": a.prefix})
 			}
-			if ui.Button(c, "下载选中").Disabled(len(a.selectedKeys()) == 0).Tooltip("先勾选文件，再下载到本机").Clicked() {
+			if ui.Button(c, "下载选中").Disabled(len(a.selectedKeys()) == 0).Clicked() {
 				a.downloadSelected()
 			}
-			if ui.Button(c, "删除选中").Disabled(len(a.selectedKeys()) == 0).TextColor(p.Red).Tooltip("删除前会再确认一次").Clicked() {
+			if ui.Button(c, "删除选中").Disabled(len(a.selectedKeys()) == 0).TextColor(p.Red).Clicked() {
 				a.requestDelete()
 			}
 		}
@@ -440,7 +438,7 @@ func (a *App) ossPage(c *ui.Context) {
 		if a.bucket == "" {
 			ui.TextInput(c, &a.search).Placeholder("筛选存储空间…").Width(200).Label("筛选存储空间")
 		} else {
-			input := ui.TextInput(c, &a.search).Placeholder("按名称开头查找…").Width(140).Label("按对象名称前缀查找").Tooltip("输入文件或文件夹名称的开头，按回车或点击查找；清空后查找可显示全部。")
+			input := ui.TextInput(c, &a.search).Placeholder("按名称开头查找…").Width(140).Label("按名称开头查找")
 			submit := input.Submitted()
 			if ui.Button(c, "查找").Disabled(a.busy > 0).Clicked() || submit {
 				a.ossSearchChanged()
@@ -448,19 +446,19 @@ func (a *App) ossPage(c *ui.Context) {
 		}
 	})
 	if a.accountID == "" {
-		a.empty(c, "cloud-line", "先连接一个云账号", "添加阿里云、腾讯云或七牛云后，这里会列出存储空间。")
+		a.empty(c, "cloud-line", "还没有账号", "")
 		return
 	}
 	if a.bucket == "" {
 		if len(a.buckets) == 0 {
-			a.empty(c, "box-3-line", "还没有存储空间", "点右上角「新建存储空间」，或点刷新图标重新获取。")
+			a.empty(c, "box-3-line", "还没有空间", "")
 			return
 		}
 		a.bucketTable(c)
 		return
 	}
 	if len(a.objects) == 0 {
-		a.empty(c, "box-3-line", "没有找到文件", "目录可能为空，或没有名称以搜索内容开头的文件。可清空搜索后点击“查找”。")
+		a.empty(c, "box-3-line", "没有文件", "")
 		a.ossPaginationFooter(c)
 		return
 	}
@@ -472,8 +470,8 @@ func (a *App) unsupportedFeature(c *ui.Context, icon, title, feature string) {
 	providerName := cloud.ProviderDisplayName(a.currentProvider())
 	ui.Column(c).Fill().Center().Gap(12).Children(func() {
 		ui.Icon(c, icons.Get(icon)).Size(42, 42).TextColor(p.Muted)
-		ui.Text(c, fmt.Sprintf("当前云厂商（%s）不支持%s", providerName, title)).FontSize(17).FontWeight(650)
-		ui.Text(c, fmt.Sprintf("%s目前可以管理对象存储（%s）。%s请换到阿里云或腾讯云账号。", providerName, strings.ToUpper(cloud.ProviderStorageScheme(a.currentProvider())), feature)).FontSize(12).TextColor(p.Muted)
+		ui.Text(c, providerName+"没有"+title).FontSize(17).FontWeight(650)
+		ui.Text(c, feature+"要用阿里云或腾讯云。对象存储还能用。").FontSize(12).TextColor(p.Muted)
 		ui.Row(c).Gap(8).Children(func() {
 			if primary(c, "前往对象存储", false) {
 				a.openPage("oss")
@@ -488,11 +486,11 @@ func (a *App) unsupportedFeature(c *ui.Context, icon, title, feature string) {
 func (a *App) dnsPage(c *ui.Context) {
 	p := theme.Colors(a.dark)
 	if a.accountID != "" && !cloud.ProviderSupportsDNS(a.currentProvider()) {
-		a.heading(c, "域名解析", "可以添加和查看。已经存在的记录不会被修改或删除。", nil)
+		a.heading(c, "域名解析", "", nil)
 		a.unsupportedFeature(c, "global-line", "域名解析", "域名解析")
 		return
 	}
-	a.heading(c, "域名解析", "可以添加和查看。已经存在的记录不会被修改或删除。", func() {
+	a.heading(c, "域名解析", "", func() {
 		iconButton(c, "刷新域名", "refresh-line", a.busy > 0, func() { a.refreshDNS() })
 		if a.domain == "" {
 			if primary(c, "添加域名", a.accountID == "") {
@@ -513,7 +511,6 @@ func (a *App) dnsPage(c *ui.Context) {
 			}
 		}
 		ui.Box(c).Grow(1)
-		ui.Text(c, "只增不改").FontSize(11).TextColor(p.Green)
 		ui.TextInput(c, &a.search).Placeholder("筛选域名 / 记录…").Width(190)
 	})
 	if a.queryResult != "" && a.domain != "" {
@@ -521,7 +518,7 @@ func (a *App) dnsPage(c *ui.Context) {
 	}
 	if a.domain == "" {
 		if len(a.domains) == 0 {
-			a.empty(c, "global-line", "还没有解析域名", "点右上角添加一个域名，或点刷新图标获取当前账号下已有的域名。")
+			a.empty(c, "global-line", "还没有域名", "")
 			return
 		}
 		domains, total := pagedItems(a, "domains", a.accountID+"/"+a.search, cloud.NewestFirst(a.domains, func(d cloud.Domain) time.Time { return d.Created }), func(d cloud.Domain) bool { return matches(a.search, d.Name) })
@@ -555,7 +552,7 @@ func (a *App) dnsPage(c *ui.Context) {
 		return
 	}
 	if len(a.records) == 0 {
-		a.empty(c, "global-line", "暂无解析记录", "新增 A、AAAA、CNAME、TXT 或 MX 记录。")
+		a.empty(c, "global-line", "还没有解析记录", "")
 		return
 	}
 	records, total := pagedItems(a, "dns-records", a.accountID+"/"+a.domain+"/"+a.search, cloud.NewestFirst(a.records, func(r cloud.Record) time.Time { return r.Created }), func(r cloud.Record) bool { return matches(a.search, r.RR, r.Type, r.Value) })
@@ -566,11 +563,11 @@ func (a *App) whitelistPage(c *ui.Context) {
 	p := theme.Colors(a.dark)
 	provider := a.currentProvider()
 	if a.accountID != "" && !cloud.ProviderSupportsWhitelist(provider) {
-		a.heading(c, "访问白名单", "数据库与安全组访问规则，在这里统一管理。", nil)
+		a.heading(c, "访问白名单", "", nil)
 		a.unsupportedFeature(c, "shield-check-line", "访问白名单", "访问白名单")
 		return
 	}
-	a.heading(c, "访问白名单", a.whitelistSubtitle(), func() {
+	a.heading(c, "访问白名单", "", func() {
 		if primary(c, "检测公网 IP", a.busy > 0) {
 			a.detectIP()
 		}
@@ -589,16 +586,16 @@ func (a *App) whitelistPage(c *ui.Context) {
 			a.addWhitelist(targets, false)
 		}
 	})
-	ui.Text(c, "检测来源：myip.ipip.net · IPv4 直连（不使用 HTTP 代理）；VPN / TUN 仍可能影响出口，可手动填写。").FontSize(11).TextColor(p.Muted)
 	ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, "发现资源").Bold()
 		kindNames := map[string]string{
-			"rds":   resourceKindNameForProvider(provider, "rds"),
-			"redis": resourceKindNameForProvider(provider, "redis"),
-			"ecs":   resourceKindNameForProvider(provider, "ecs"),
+			"rds":        resourceKindNameForProvider(provider, "rds"),
+			"redis":      resourceKindNameForProvider(provider, "redis"),
+			"ecs":        resourceKindNameForProvider(provider, "ecs"),
+			"lighthouse": resourceKindNameForProvider(provider, "lighthouse"),
 		}
 		kind := kindNames[a.resourceKind]
-		if ui.Select(c, &kind, []string{kindNames["rds"], kindNames["redis"], kindNames["ecs"]}).Width(170).Changed() {
+		if ui.Select(c, &kind, []string{kindNames["rds"], kindNames["redis"], kindNames["ecs"], kindNames["lighthouse"]}).Width(170).Changed() {
 			for key, name := range kindNames {
 				if name == kind {
 					a.resourceKind = key
@@ -606,7 +603,7 @@ func (a *App) whitelistPage(c *ui.Context) {
 			}
 			a.resetTargetDiscovery()
 		}
-		regionInput := regionSelectForProvider(c, provider, &a.region).Width(260).Label("资源地域").Tooltip("默认使用当前账号保存的地域。请选择资源实际所在地域；不同云产品支持的地域可能不同。")
+		regionInput := regionSelectForProvider(c, provider, &a.region).Width(260).Label("资源地域").Tooltip("按资源实际所在地域查。")
 		if regionInput.Changed() {
 			a.resetTargetDiscovery()
 		}
@@ -626,7 +623,6 @@ func (a *App) whitelistPage(c *ui.Context) {
 	ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 		ui.Column(c).FillWidth().Gap(12).Children(func() {
 			if len(a.targets) > 0 {
-				ui.Text(c, "双击资源名称或点击“查看规则”，了解谁可以访问；“添加目标”用于配置自动加白。").FontSize(11).TextColor(p.Muted)
 				scope := a.accountID + "/" + a.resourceKind + "/" + a.region
 				targets, total := pagedItems(a, "whitelist-resources", scope, cloud.NewestFirst(a.targets, func(t cloud.Target) time.Time { return t.Created }), nil)
 				card(c).FillWidth().Padding(12).Gap(6).Children(func() {
@@ -664,9 +660,6 @@ func (a *App) whitelistPage(c *ui.Context) {
 					})
 					ui.Text(c, t.ID+"  "+t.Group+"  "+t.Protocol+" "+t.Ports).FontSize(11).TextColor(p.Muted)
 					ui.Text(c, whitelistIPDescription(t)).FontSize(12).TextColor(p.Muted).Selectable()
-					if t.Automatic {
-						ui.Text(c, a.whitelistFollowHint(t)).FontSize(11).TextColor(p.Muted)
-					}
 					a.whitelistAutomaticStatus(c, t)
 					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 						on := t.Automatic
@@ -690,7 +683,7 @@ func (a *App) whitelistPage(c *ui.Context) {
 				})
 			}
 			if len(indices) == 0 {
-				ui.Text(c, "选择地域并加载资源，将需要访问的实例添加为目标。").FontSize(12).TextColor(p.Muted)
+				ui.Text(c, "还没有目标。").FontSize(12).TextColor(p.Muted)
 			} else {
 				a.pageFooter(c, "whitelist-targets", a.accountID, len(indices))
 			}
@@ -700,25 +693,24 @@ func (a *App) whitelistPage(c *ui.Context) {
 func (a *App) certPage(c *ui.Context) {
 	p := theme.Colors(a.dark)
 	if a.accountID != "" && !cloud.ProviderSupportsCertificates(a.currentProvider()) {
-		a.heading(c, "SSL 证书", "通过 Let’s Encrypt DNS 验证，申请与续期域名证书。", nil)
+		a.heading(c, "SSL 证书", "", nil)
 		a.unsupportedFeature(c, "key-2-line", "SSL 证书", "SSL 证书管理")
 		return
 	}
-	a.heading(c, "SSL 证书", "通过 Let’s Encrypt DNS 验证，申请与续期域名证书。", func() {
+	a.heading(c, "SSL 证书", "", func() {
 		iconButton(c, "刷新证书", "refresh-line", false, a.refreshCertificates)
 		if primary(c, "申请证书", a.accountID == "") {
 			a.newForm("certificate", "申请 SSL 证书", map[string]string{"domains": "", "email": ""})
 		}
 	})
 	a.toolbar(c, func() {
-		ui.Icon(c, icons.Get("shield-check-line")).Size(16, 16).TextColor(p.Green)
-		ui.Text(c, "私钥加密保存 · 仅清理本工具创建的验证 TXT").FontSize(12).Grow(1).TextColor(p.Muted)
+		ui.Box(c).Grow(1)
 		if ui.Button(c, "重试验证记录清理").Disabled(a.accountID == "").Clicked() {
 			a.cleanupCertificates()
 		}
 	})
 	if len(a.certList) == 0 {
-		a.empty(c, "key-2-line", "为你的域名签发证书", "支持普通域名和泛域名。申请进度会显示在任务中心。")
+		a.empty(c, "key-2-line", "还没有证书", "")
 		return
 	}
 	certs := cloud.NewestFirst(a.certList, func(c certificates.Certificate) time.Time { return c.IssuedAt })
@@ -761,13 +753,13 @@ func (a *App) certPage(c *ui.Context) {
 }
 func (a *App) accountsPage(c *ui.Context) {
 	p := theme.Colors(a.dark)
-	a.heading(c, "云账号", "每个账号独立连接，凭据只在本机解密使用。", func() {
+	a.heading(c, "云账号", "", func() {
 		if primary(c, "添加云账号", false) {
 			a.editAccount(cloud.Account{})
 		}
 	})
 	if len(a.profiles) == 0 {
-		a.empty(c, "cloud-line", "连接你的第一个账号", "支持阿里云、腾讯云、七牛云，添加密钥后即可开始管理资源。")
+		a.empty(c, "cloud-line", "还没有账号", "")
 		return
 	}
 	accountStart, accountEnd := a.pageRange("accounts", "", len(a.profiles))
@@ -804,12 +796,10 @@ func (a *App) accountsPage(c *ui.Context) {
 	a.pageFooter(c, "accounts", "", len(a.profiles))
 }
 func (a *App) settingsPage(c *ui.Context) {
-	p := theme.Colors(a.dark)
-	a.heading(c, "设置", "外观、更新，以及后台会在什么时候继续工作。", nil)
+	a.heading(c, "设置", "", nil)
 	a.updateSettings(c)
-	card(c).FillWidth().Padding(20).Gap(18).Children(func() {
+	card(c).FillWidth().Padding(20).Gap(12).Children(func() {
 		ui.Text(c, "外观").Bold()
-		ui.Text(c, "跟随系统时，授权页和主界面保持同一种外观。也可以固定为浅色或深色。").FontSize(12).TextColor(p.Muted)
 		appearance := a.appearanceLabel()
 		if ui.Select(c, &appearance, []string{"跟随系统", "浅色", "深色"}).Width(180).Label("外观").Changed() {
 			switch appearance {
@@ -821,10 +811,6 @@ func (a *App) settingsPage(c *ui.Context) {
 				a.setAppearance(appearanceAuto)
 			}
 		}
-		ui.Text(c, "后台任务").Bold()
-		ui.Text(c, "关掉窗口不会丢掉上传进度。重新打开后，到任务里继续。\n自动加白大约每分钟看一次公网 IP，证书续期大约每小时看一次。应用没开、或保险库还锁着时，都不会在后台运行。").FontSize(12).TextColor(p.Muted)
-		ui.Text(c, "域名操作边界").Bold()
-		ui.Text(c, "普通 DNS 记录只可新增、列出和查询。证书验证记录清理会核对创建归属、记录 ID、名称与内容。").FontSize(12).TextColor(p.Muted)
 	})
 }
 
@@ -905,7 +891,7 @@ func (a *App) capabilitySummary() string {
 	if cloud.ProviderSupportsDNS(a.currentProvider()) {
 		return "存储、白名单、域名、证书"
 	}
-	return "目前可用对象存储"
+	return "对象存储"
 }
 
 func (a *App) accountName(id string) string {
@@ -972,20 +958,6 @@ func accountMenuBase(profile cloud.Account) string {
 		name = "未命名"
 	}
 	return name + " · " + cloud.ProviderDisplayName(profile.Provider)
-}
-
-func (a *App) whitelistSubtitle() string {
-	if a.currentProvider() == cloud.ProviderTencent {
-		return "把当前 IP 放进已绑定的安全组。数据库和 Redis 需要先在腾讯云绑定安全组。"
-	}
-	return "把当前 IP 放行到 RDS、Redis 或安全组。其他已有规则会保留。"
-}
-
-func (a *App) whitelistFollowHint(t cloud.Target) string {
-	if a.currentProvider() == cloud.ProviderTencent || t.Kind == "ecs" {
-		return "开启后会先确认新 IP 已生效，再清理本工具添加的旧规则。其他规则保留。"
-	}
-	return "开启后使用本工具自己的白名单分组，原来分组里的规则会保留。"
 }
 
 func iconButton(c *ui.Context, label, icon string, disabled bool, fn func()) {

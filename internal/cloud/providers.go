@@ -84,3 +84,7 @@ func ProviderSupportsDNS(provider string) bool {
 func ProviderSupportsCertificates(provider string) bool {
 	return ProviderSupportsDNS(provider)
 }
+
+func IsFirewallRuleKind(kind string) bool {
+	return kind == "ecs" || kind == "lighthouse"
+}

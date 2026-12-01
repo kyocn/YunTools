@@ -44,7 +44,6 @@ func (a *App) taskCenterContent(c *ui.Context) {
 			}
 			iconButton(c, "关闭任务中心", "close-line", false, func() { a.showTasks = false })
 		})
-		ui.Text(c, "查看所有账号的任务进度。关闭弹窗不会停止任务，任务仍使用创建时的账号。").FontSize(11).TextColor(p.Muted)
 		if a.err != "" {
 			ui.Text(c, a.err).FillWidth().MaxLines(3).Tooltip(a.err).FontSize(11).TextColor(p.Red)
 		}
@@ -52,7 +51,7 @@ func (a *App) taskCenterContent(c *ui.Context) {
 			return
 		}
 		if len(jobs) == 0 {
-			ui.Text(c, "暂无任务。上传、下载与证书签发进度将在这里显示。").FontSize(12).TextColor(p.Muted)
+			ui.Text(c, "还没有任务。").FontSize(12).TextColor(p.Muted)
 			return
 		}
 		start, end := a.pageRange("tasks", "", len(jobs))

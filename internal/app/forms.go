@@ -30,7 +30,7 @@ func (a *App) validateAccount(p cloud.Account) {
 		b, e := c.ListBuckets(ctx)
 		scheme := strings.ToUpper(cloud.ProviderStorageScheme(p.Provider))
 		return func() {
-			a.notice = fmt.Sprintf("%s：%s 连接成功，发现 %d 个 Bucket。其他产品权限在访问时验证。", p.Name, scheme, len(b))
+			a.notice = fmt.Sprintf("%s：%s 已连通，%d 个空间。", p.Name, scheme, len(b))
 		}, e
 	})
 }
@@ -39,7 +39,7 @@ func (a *App) removeAccount(p cloud.Account) {
 		a.err = "该账号还有未完成任务，请先完成或移除这些任务"
 		return
 	}
-	a.confirm = &confirmation{Title: "确认移除账号", Detail: "将从本机保险库移除 " + p.Name + " 的账号凭据。\n不会删除任何云资源。", Run: func() {
+	a.confirm = &confirmation{Title: "确认移除账号", Detail: "从这台电脑删除 " + p.Name + " 的密钥。\n云上的资源不会删。", Run: func() {
 		a.async(func(ctx context.Context) (func(), error) {
 			e := a.accounts.Delete(p.ID)
 			if e != nil {
@@ -54,7 +54,7 @@ func (a *App) removeAccount(p cloud.Account) {
 						a.switchAccount(profiles[0].ID)
 					}
 				}
-				a.notice = "账号凭据已移除"
+				a.notice = "账号已删除"
 			}, e
 		})
 	}}
@@ -127,7 +127,7 @@ func (a *App) dialogView(c *ui.Context) {
 				specs = objectLinkFieldSpecs()
 			case "whitelist":
 				specs = []fieldSpec{{key: "name", label: "目标名称"}, {key: "sourceIP", label: "指定 IP（可选）", placeholder: "例如 203.0.113.10，留空使用页面当前 IP"}, {key: "kind", label: "资源类型", readOnly: true}, {key: "id", label: "资源 ID", readOnly: true}, {key: "region", label: "地域", readOnly: true}}
-				if f.Fields["kind"] == "ecs" {
+				if cloud.IsFirewallRuleKind(f.Fields["kind"]) {
 					specs = append(specs, fieldSpec{key: "protocol", label: "协议（tcp / udp）"}, fieldSpec{key: "ports", label: "目的端口范围", placeholder: "22/22 或 443/443"})
 				} else if cloud.NormalizeProvider(f.Account.Provider) != cloud.ProviderTencent {
 					specs = append(specs, fieldSpec{key: "group", label: "白名单分组", placeholder: "yuntools"})
@@ -193,7 +193,7 @@ func (a *App) dialogView(c *ui.Context) {
 							}
 							if f.Kind == "whitelist" && spec.key == "sourceIP" {
 								automatic := f.Fields["automatic"] == "true"
-								if ui.Checkbox(c, &automatic, "自动跟随公网 IP（替换本工具管理的旧 IP）").Changed() {
+								if ui.Checkbox(c, &automatic, "自动跟随公网 IP").Changed() {
 									if automatic {
 										f.Fields["automatic"] = "true"
 									} else {
@@ -210,14 +210,14 @@ func (a *App) dialogView(c *ui.Context) {
 					if f.Kind == "certificate" {
 						ui.Checkbox(c, &f.Staging, "使用测试环境（证书不受浏览器信任）")
 						ui.Checkbox(c, &f.Terms, "我已阅读并同意 Let’s Encrypt 服务条款")
-						ui.Text(c, "服务条款：https://letsencrypt.org/repository/\nDNS 验证会添加临时 TXT，完成后仅清理本工具创建的记录。").FontSize(10).TextColor(p.Muted)
+						ui.Text(c, "https://letsencrypt.org/repository/").FontSize(10).TextColor(p.Muted)
 					}
 
 					if f.Kind == "whitelist" && f.OriginalTarget != nil {
-						ui.Text(c, "这里只改这台电脑上的配置，云上已经放行的规则不会动。账号、资源和地域也不能在这里改。").FontSize(11).TextColor(p.Muted)
+						ui.Text(c, "只改本机这条配置。").FontSize(11).TextColor(p.Muted)
 					}
-					if f.Kind == "whitelist" && cloud.NormalizeProvider(f.Account.Provider) == cloud.ProviderTencent && f.Fields["kind"] != "ecs" {
-						ui.Text(c, "腾讯云通过实例已绑定的安全组放行，不需要单独的白名单分组。").FontSize(11).TextColor(p.Muted)
+					if f.Kind == "whitelist" && cloud.NormalizeProvider(f.Account.Provider) == cloud.ProviderTencent && !cloud.IsFirewallRuleKind(f.Fields["kind"]) {
+						ui.Text(c, "用实例上已绑定的安全组。").FontSize(11).TextColor(p.Muted)
 					}
 				})
 			})
@@ -281,20 +281,14 @@ func (a *App) confirmView(c *ui.Context) {
 func accountFormHint(provider string) string {
 	switch cloud.NormalizeProvider(provider) {
 	case cloud.ProviderTencent:
-		return "腾讯云可以管理存储、安全组白名单、域名和证书。SecretId 和 SecretKey 要成对填写。"
+		return "SecretId 和 SecretKey 成对填写。"
 	case cloud.ProviderQiniu:
-		return "七牛云目前可以管理对象存储。AK 和 SK 在控制台的密钥管理里。"
+		return "AK、SK 在控制台的密钥管理。"
 	default:
-		return "阿里云可以管理存储、白名单、域名和证书。AccessKey 使用 RAM 用户的密钥。"
+		return "填 RAM 用户的 AccessKey。"
 	}
 }
 
-func whitelistIPHelp(provider, kind string) string {
-	if cloud.NormalizeProvider(provider) == cloud.ProviderTencent {
-		return "留空就用页面上的当前 IP。自动跟随时，新 IP 生效后会清理本工具添加的旧规则。"
-	}
-	if kind == "ecs" {
-		return "留空就用页面上的当前 IP。相同资源和端口可以保存多个不同地址。"
-	}
-	return "留空就用页面上的当前 IP。自动跟随会写到本工具自己的分组，原来分组里的地址会保留。"
+func whitelistIPHelp(_, _ string) string {
+	return "留空就用上面的当前 IP。"
 }

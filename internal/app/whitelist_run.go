@@ -172,7 +172,7 @@ func (a *App) runManualWhitelist(targets []cloud.Target, detectIP func(context.C
 				}
 			}
 			if failed > 0 {
-				a.err = fmt.Sprintf("已确认 %d 项，%d 项未能确认完成。请查看下方原因和处理方法。\n", len(checks)-failed, failed) + strings.Join(lines, "\n")
+				a.err = fmt.Sprintf("已确认 %d 项，%d 项没完成。原因在下面。\n", len(checks)-failed, failed) + strings.Join(lines, "\n")
 			} else {
 				a.notice = strings.Join(lines, "\n")
 			}

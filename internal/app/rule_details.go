@@ -24,14 +24,14 @@ type ruleDetails struct {
 
 func (a *App) resourceRuleLink(c *ui.Context, t cloud.Target) {
 	p := theme.Colors(a.dark)
-	b := ui.ButtonBase(c.Key("rules:" + t.ID)).Label("资源规则 " + t.ID).Tooltip("双击查看规则，也可以点击右侧“查看规则”").Grow(1).MinWidth(0).Padding(4).Radius(6)
+	b := ui.ButtonBase(c.Key("rules:" + t.ID)).Label("资源规则 " + t.ID).Tooltip("双击看规则，或点右侧「查看规则」").Grow(1).MinWidth(0).Padding(4).Radius(6)
 	if b.Hovered() {
 		b.Background(p.Field)
 	}
 	b.Children(func() {
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
 			icon := "database-2-line"
-			if t.Kind == "ecs" {
+			if cloud.IsFirewallRuleKind(t.Kind) {
 				icon = "shield-check-line"
 			}
 			ui.Icon(c, icons.Get(icon)).Size(18, 18).TextColor(p.Accent)
@@ -73,7 +73,7 @@ func (a *App) loadRuleDetails(d *ruleDetails) {
 			var w cloud.Whitelist
 			w, err = a.p.Whitelist(p)
 			if err == nil {
-				if d.Target.Kind == "ecs" {
+				if cloud.IsFirewallRuleKind(d.Target.Kind) {
 					if inspector, ok := w.(cloud.SecurityGroupInspector); ok {
 						rules, err = inspector.ListSecurityGroupRules(ctx, d.Target)
 					} else {
@@ -144,7 +144,7 @@ func (a *App) ruleDetailsView(c *ui.Context) {
 		ui.Column(c).Width(min(1400, w-80)).Height(min(640, h-100)).Gap(12).Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
 				title := "白名单详情"
-				if d.Target.Kind == "ecs" {
+				if cloud.IsFirewallRuleKind(d.Target.Kind) {
 					title = "安全组规则"
 				}
 				ui.Text(c, title).FontSize(19).Bold().Grow(1)
@@ -155,25 +155,22 @@ func (a *App) ruleDetailsView(c *ui.Context) {
 			})
 			ui.Text(c, d.Target.Name+" · "+d.Target.Region+" · 账号："+d.AccountName).FontSize(12).Bold()
 			ui.Text(c, d.Target.ID).FontSize(11).TextColor(p.Muted).Selectable()
-			if d.Target.Kind == "ecs" {
-				ui.Text(c, "入站：谁可以访问服务器；出站：服务器可以访问哪里。此处仅查看规则，不会修改云端设置。").FontSize(11).TextColor(p.Muted)
-			}
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-				if d.Target.Kind == "ecs" {
+				if cloud.IsFirewallRuleKind(d.Target.Kind) {
 					ui.Select(c, &d.Direction, []string{"全部方向", "入站", "出站"}).Width(120)
 				}
 				ui.TextInput(c, &d.Search).Placeholder("搜索地址、端口或描述…").Grow(1)
-				if d.Target.Kind == "ecs" && ui.Button(c, "重置列宽").Tooltip("恢复默认列宽与列顺序").Clicked() {
+				if cloud.IsFirewallRuleKind(d.Target.Kind) && ui.Button(c, "重置列宽").Tooltip("恢复默认列宽与列顺序").Clicked() {
 					a.securityRuleTable = ui.ListState{}
 				}
 			})
 			if d.Loading {
-				ui.Text(c, "正在读取云端规则，请稍候…").FontSize(12).TextColor(p.Muted)
+				ui.Text(c, "正在读规则…").FontSize(12).TextColor(p.Muted)
 			}
 			if d.Error != "" {
-				ui.Text(c, "读取失败："+d.Error+"\n处理后点击“刷新规则”重试。").FontSize(12).TextColor(p.Red)
+				ui.Text(c, "没读到："+d.Error+"\n处理好了再点「刷新规则」。").FontSize(12).TextColor(p.Red)
 			}
-			if d.Target.Kind != "ecs" {
+			if !cloud.IsFirewallRuleKind(d.Target.Kind) {
 				scope := ruleKey(d.Target) + "/" + d.Search
 				ips, total := pagedItems(a, "rule-ips", scope, d.IPs, func(ip string) bool { return matches(d.Search, ip) })
 				ui.Scroll(c).Grow(1).FillWidth().Children(func() {
@@ -199,10 +196,10 @@ func (a *App) ruleDetailsView(c *ui.Context) {
 			start, end := a.pageRange("security-rules", scope, len(filtered))
 			a.securityRulesTable(c, filtered[start:end], min(1400, w-80))
 			if len(filtered) == 0 && !d.Loading && d.Error == "" {
-				ui.Text(c, "没有符合条件的规则。可清空搜索或切换方向。").FontSize(12).TextColor(p.Muted)
+				ui.Text(c, "没有符合的规则。").FontSize(12).TextColor(p.Muted)
 			}
 
-			ui.Text(c, fmt.Sprintf("云端共 %d 条规则 · 创建时间倒序 · 北京时间 · 拖动表头分隔线调宽，双击适应内容；超出宽度可横向滚动", len(d.Rules))).FontSize(11).TextColor(p.Muted)
+			ui.Text(c, fmt.Sprintf("共 %d 条", len(d.Rules))).FontSize(11).TextColor(p.Muted)
 			a.pageFooter(c, "security-rules", scope, len(filtered))
 		})
 	})

@@ -40,7 +40,7 @@ func newWhitelistConfigID() (string, error) {
 
 func ruleScopeKey(t cloud.Target) string {
 	group := strings.TrimSpace(t.Group)
-	if t.Kind == "ecs" {
+	if cloud.IsFirewallRuleKind(t.Kind) {
 		group = ""
 	} else if group == "" {
 		group = "default"
