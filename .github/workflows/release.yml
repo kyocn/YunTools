@@ -12,68 +12,83 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  validate:
+  preflight:
     runs-on: ubuntu-latest
     outputs:
-      signing_ready: ${{ steps.signing.outputs.ready }}
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - name: Validate version and repository
-        run: |
-          python3 - <<'PY'
-          import json, os
-          config = json.load(open('mygo.json'))
-          assert os.environ['GITHUB_REF_NAME'] == 'v' + config['version'], 'Tag must match mygo.json'
-          assert os.environ['GITHUB_REPOSITORY'].lower() == config['updates']['github'].lower(), 'Wrong release repository'
-          PY
-      - name: Check formatting, tests and vet
-        run: ./scripts/check.sh
-      - name: Check signing key availability
-        id: signing
-        env:
-          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
-        run: |
-          if [ -n "$MYGO_UPDATER_PRIVATE_KEY" ]; then
-            echo 'ready=true' >> "$GITHUB_OUTPUT"
-          else
-            echo 'ready=false' >> "$GITHUB_OUTPUT"
-            echo '::notice::Automatic release build skipped: configure MYGO_UPDATER_PRIVATE_KEY. Locally signed packages can be published manually.'
-          fi
-
-  draft-release:
-    needs: validate
-    if: needs.validate.outputs.signing_ready == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Create draft, never overwrite a published release
+      - name: Validate version, secrets and release state
+        id: v
         env:
           GH_TOKEN: ${{ github.token }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft > release.json; then
-            test "$(jq -r .isDraft release.json)" = true || { echo 'Release is already published; use a new version.'; exit 1; }
-          else
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-              --draft --verify-tag --title "YunTools $GITHUB_REF_NAME" --generate-notes
+          version="$(jq -r .version mygo.json)"
+          tag="v$version"
+          if [ "$GITHUB_REF_TYPE" != tag ] || [ "$GITHUB_REF_NAME" != "$tag" ]; then
+            echo "::error::$GITHUB_REF_NAME does not match mygo.json version $version (expected tag $tag)."
+            exit 1
           fi
+          if [ -z "$MYGO_UPDATER_PRIVATE_KEY" ]; then
+            echo "::error::Required secret MYGO_UPDATER_PRIVATE_KEY is not set."
+            exit 1
+          fi
+          if ! grep -qE "^## ${version//./\\.}\$" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md is missing '## $version' section."
+            exit 1
+          fi
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 &&
+            [ "$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" != true ]; then
+            echo "::error::Release $tag is already published; refusing to replace its assets."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Check formatting, tests and vet
+        run: ./scripts/check.sh
+
+  release-notes:
+    needs: preflight
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Extract changelog section for release
+        run: |
+          mkdir -p release-notes
+          python3 - <<'PY' > release-notes/release-notes.md
+          import os, re
+          version = os.environ['VERSION']
+          text = open('CHANGELOG.md', encoding='utf-8').read()
+          pattern = rf'^## {re.escape(version)}\s*\n(.*?)(?=^## |\Z)'
+          m = re.search(pattern, text, flags=re.M | re.S)
+          body = m.group(1).strip() if m else ''
+          print(body or f'YunTools v{version} builds for macOS, Windows and Linux.')
+          PY
+          cat release-notes/release-notes.md
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: release-notes/
+          if-no-files-found: error
 
   build:
-    needs: draft-release
+    needs: [preflight, release-notes]
     name: Build ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    permissions:
-      contents: write
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: macOS, os: macos-latest, platform: 'darwin/arm64,darwin/amd64' }
-          - { name: Windows, os: ubuntu-latest, platform: 'windows/amd64,windows/arm64' }
-          - { name: Linux, os: ubuntu-latest, platform: 'linux/amd64,linux/arm64' }
+          - { name: macOS, os: macos-latest, platforms: 'darwin/arm64,darwin/amd64', skip_installer: true }
+          - { name: Windows, os: ubuntu-latest, platforms: 'windows/amd64,windows/arm64', skip_installer: false }
+          - { name: Linux, os: ubuntu-latest, platforms: 'linux/amd64,linux/arm64', skip_installer: true }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -82,9 +97,80 @@ jobs:
       - name: Install Windows installer tooling
         if: matrix.name == 'Windows'
         run: sudo apt-get update && sudo apt-get install -y nsis
-      - name: Build signed updates and upload to draft
+      - name: Build and sign updates
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: |
+          if [ "${{ matrix.skip_installer }}" = "true" ]; then
+            go tool mygo build -platform "${{ matrix.platforms }}" -skip-dmg -skip-installer
+          else
+            go tool mygo build -platform "${{ matrix.platforms }}"
+          fi
+      - name: Check manifests are signed
+        run: |
+          IFS=',' read -ra list <<< "${{ matrix.platforms }}"
+          for p in "${list[@]}"; do
+            os="${p%/*}"
+            arch="${p#*/}"
+            m="build/${os}-${arch}/update-${os}-${arch}.json"
+            jq -e '.signature | length > 0' "$m" > /dev/null || { echo "::error::$m is not signed"; exit 1; }
+          done
+      - name: Collect release assets
+        run: |
+          shopt -s nullglob
+          mkdir -p dist
+          IFS=',' read -ra list <<< "${{ matrix.platforms }}"
+          for p in "${list[@]}"; do
+            os="${p%/*}"
+            arch="${p#*/}"
+            dir="build/${os}-${arch}"
+            files=("$dir"/*.tar.gz "$dir"/*.deb "$dir"/*.dmg "$dir"/*-setup-*.exe "$dir"/update-*.json)
+            if [ "$p" = "linux/amd64" ] && [ -f "$dir/install.sh" ]; then
+              files+=("$dir/install.sh")
+            fi
+            [ "${#files[@]}" -gt 0 ] || { echo "::error::No release assets found for $p"; exit 1; }
+            cp "${files[@]}" dist/
+          done
+          ls -la dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: assets-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: [preflight, release-notes, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.preflight.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: assets-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-notes
+          path: release-notes
+      - name: Write checksums
+        run: |
+          sums="$(cd dist && sha256sum -- *)"
+          printf '%s\n' "$sums" > dist/SHA256SUMS
+          cat dist/SHA256SUMS
+      - name: Create and publish release
         env:
           GH_TOKEN: ${{ github.token }}
-          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
-          RELEASE_PLATFORMS: ${{ matrix.platform }}
-        run: go tool mygo build -platform "$RELEASE_PLATFORMS" -upload
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            [ "$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true ] || {
+              echo "::error::Release $TAG is already published; refusing to replace its assets."
+              exit 1
+            }
+            gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes
+          fi
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "YunTools $TAG" --notes-file release-notes/release-notes.md
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
