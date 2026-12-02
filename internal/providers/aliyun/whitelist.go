@@ -62,6 +62,9 @@ func (c *Client) ListTargets(ctx context.Context, kind, region string) ([]cloud.
 		}
 		before := len(out)
 		add := func(id, name, created string) {
+			if strings.TrimSpace(name) == "" {
+				name = id
+			}
 			out = append(out, cloud.Target{AccountID: c.account.ID, Kind: kind, ID: id, Name: name, Region: region, Group: "default", Created: parseCloudTime(created)})
 		}
 		for _, v := range r.Items.DBInstance {
@@ -185,6 +188,73 @@ func (c *Client) ListSecurityGroupRules(ctx context.Context, t cloud.Target) ([]
 				Source:      r.SourceCidrIp,
 				Description: r.Remark,
 			})
+		}
+		return out, nil
+	}
+	if t.Kind == "rds" {
+		p, err := c.targetParams(t)
+		if err != nil {
+			return nil, err
+		}
+		var r struct {
+			Items struct {
+				DBInstanceIPArray []struct {
+					DBInstanceIPArrayName, DBInstanceIPArrayAttribute, SecurityIPType, WhitelistNetworkType, SecurityIPList string
+				}
+			}
+		}
+		if err = c.call(ctx, "rds", "DescribeDBInstanceIPArrayList", p, &r); err != nil {
+			return nil, err
+		}
+		var out []cloud.SecurityGroupRule
+		for _, v := range r.Items.DBInstanceIPArray {
+			if t.Group != "" && v.DBInstanceIPArrayName != t.Group {
+				continue
+			}
+			for _, ip := range splitIPs(v.SecurityIPList) {
+				out = append(out, cloud.SecurityGroupRule{
+					Direction:   "ingress",
+					Policy:      "accept",
+					Protocol:    v.SecurityIPType,
+					Ports:       v.WhitelistNetworkType,
+					Source:      ip,
+					Priority:    v.DBInstanceIPArrayName,
+					Description: v.DBInstanceIPArrayAttribute,
+				})
+			}
+		}
+		return out, nil
+	}
+	if t.Kind == "redis" {
+		p, err := c.targetParams(t)
+		if err != nil {
+			return nil, err
+		}
+		var r struct {
+			SecurityIpGroups struct {
+				SecurityIpGroup []struct {
+					SecurityIpGroupName, SecurityIpGroupAttribute, SecurityIpList string
+				}
+			}
+		}
+		if err = c.call(ctx, "redis", "DescribeSecurityIps", p, &r); err != nil {
+			return nil, err
+		}
+		var out []cloud.SecurityGroupRule
+		for _, v := range r.SecurityIpGroups.SecurityIpGroup {
+			if t.Group != "" && v.SecurityIpGroupName != t.Group {
+				continue
+			}
+			for _, ip := range splitIPs(v.SecurityIpList) {
+				out = append(out, cloud.SecurityGroupRule{
+					Direction:   "ingress",
+					Policy:      "accept",
+					Protocol:    "IPv4",
+					Source:      ip,
+					Priority:    v.SecurityIpGroupName,
+					Description: v.SecurityIpGroupAttribute,
+				})
+			}
 		}
 		return out, nil
 	}

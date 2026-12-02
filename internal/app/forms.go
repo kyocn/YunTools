@@ -21,6 +21,31 @@ func (a *App) editAccount(p cloud.Account) {
 	}
 	a.dialog = &form{Kind: "account", Title: title, Account: p, Fields: map[string]string{"provider": p.Provider, "name": p.Name, "region": p.Region, "ak": p.AccessKeyID, "secret": p.AccessKeySecret, "token": p.SecurityToken}}
 }
+func (a *App) openExportAccounts() {
+	if len(a.profiles) == 0 {
+		a.err = "没有可导出的云账号"
+		return
+	}
+	a.err = ""
+	a.dialog = &form{Kind: "export-accounts", Title: "加密导出云账号", Fields: map[string]string{"password": "", "confirm": ""}}
+}
+func (a *App) openImportAccounts() {
+	if a.p.PickFiles == nil {
+		a.err = "当前平台不支持文件选择"
+		return
+	}
+	a.async(func(ctx context.Context) (func(), error) {
+		paths, err := a.p.PickFiles()
+		if err != nil || len(paths) == 0 {
+			return nil, err
+		}
+		path := paths[0]
+		return func() {
+			a.err = ""
+			a.dialog = &form{Kind: "import-accounts", Title: "导入加密账号备份", Fields: map[string]string{"path": path, "password": ""}}
+		}, nil
+	})
+}
 func (a *App) validateAccount(p cloud.Account) {
 	a.async(func(ctx context.Context) (func(), error) {
 		c, e := a.p.Storage(p)
@@ -85,7 +110,7 @@ func (a *App) dialogView(c *ui.Context) {
 			} else {
 				ui.Text(c, accountFormHint(f.Fields["provider"])).FillWidth().FontSize(12).TextColor(p.Muted)
 			}
-			if f.Kind == "whitelist" && a.err != "" {
+			if (f.Kind == "whitelist" || f.Kind == "export-accounts" || f.Kind == "import-accounts") && a.err != "" {
 				ui.Text(c, a.err).FillWidth().MaxLines(3).FontSize(12).TextColor(p.Red).Selectable().Tooltip(a.err)
 			}
 			var specs []fieldSpec
@@ -134,6 +159,10 @@ func (a *App) dialogView(c *ui.Context) {
 				}
 			case "certificate":
 				specs = []fieldSpec{{key: "domains", label: "证书域名", placeholder: "example.com, *.example.com", multiline: true}, {key: "email", label: "ACME 联系邮箱", placeholder: "admin@example.com"}}
+			case "export-accounts":
+				specs = []fieldSpec{{key: "password", label: "迁移密码（至少 6 位）", placeholder: "用于加密导出文件，导入时需输入此密码", secret: true}, {key: "confirm", label: "确认密码", placeholder: "再次输入迁移密码", secret: true}}
+			case "import-accounts":
+				specs = []fieldSpec{{key: "path", label: "备份文件", readOnly: true}, {key: "password", label: "解密密码", placeholder: "输入导出时设置的迁移密码", secret: true}}
 			}
 			ui.Scroll(c).MaxHeight(min(float32(440), formHeight-180)).FillWidth().Children(func() {
 				ui.Column(c).FillWidth().Gap(14).PaddingEnd(12).Children(func() {
@@ -234,6 +263,12 @@ func (a *App) dialogView(c *ui.Context) {
 				}
 				if f.Kind == "copy" || f.Kind == "move" {
 					label = "继续"
+				}
+				if f.Kind == "export-accounts" {
+					label = "选择位置并导出"
+				}
+				if f.Kind == "import-accounts" {
+					label = "解密并导入"
 				}
 				if primary(c, label, a.busy > 0) {
 					a.saveForm()

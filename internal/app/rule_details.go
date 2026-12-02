@@ -50,6 +50,9 @@ func (a *App) openRuleDetails(t cloud.Target) {
 	if t.AccountID != a.accountID {
 		return
 	}
+	if t.ConfigID == "" && !cloud.IsFirewallRuleKind(t.Kind) {
+		t.Group = ""
+	}
 	d := &ruleDetails{Target: t, Direction: "全部方向"}
 	for _, p := range a.profiles {
 		if p.ID == t.AccountID {
@@ -80,7 +83,13 @@ func (a *App) loadRuleDetails(d *ruleDetails) {
 						err = errors.New("此云服务暂不支持安全组详情")
 					}
 				} else {
-					ips, err = w.ListRules(ctx, d.Target)
+					if inspector, ok := w.(cloud.SecurityGroupInspector); ok {
+						rules, err = inspector.ListSecurityGroupRules(ctx, d.Target)
+					}
+					if err != nil || len(rules) == 0 {
+						rules = nil
+						ips, err = w.ListRules(ctx, d.Target)
+					}
 				}
 			}
 		}
@@ -153,7 +162,11 @@ func (a *App) ruleDetailsView(c *ui.Context) {
 				}
 				iconButton(c, "关闭规则详情", "close-line", false, func() { a.ruleDetail = nil })
 			})
-			ui.Text(c, d.Target.Name+" · "+d.Target.Region+" · 账号："+d.AccountName).FontSize(12).Bold()
+			targetName := d.Target.Name
+			if targetName == "" {
+				targetName = d.Target.ID
+			}
+			ui.Text(c, targetName+" · "+d.Target.Region+" · 账号："+d.AccountName).FontSize(12).Bold()
 			ui.Text(c, d.Target.ID).FontSize(11).TextColor(p.Muted).Selectable()
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
 				if cloud.IsFirewallRuleKind(d.Target.Kind) {
@@ -170,7 +183,7 @@ func (a *App) ruleDetailsView(c *ui.Context) {
 			if d.Error != "" {
 				ui.Text(c, "没读到："+d.Error+"\n处理好了再点「刷新规则」。").FontSize(12).TextColor(p.Red)
 			}
-			if !cloud.IsFirewallRuleKind(d.Target.Kind) {
+			if !cloud.IsFirewallRuleKind(d.Target.Kind) && len(d.Rules) == 0 {
 				scope := ruleKey(d.Target) + "/" + d.Search
 				ips, total := pagedItems(a, "rule-ips", scope, d.IPs, func(ip string) bool { return matches(d.Search, ip) })
 				ui.Scroll(c).Grow(1).FillWidth().Children(func() {
@@ -185,16 +198,20 @@ func (a *App) ruleDetailsView(c *ui.Context) {
 			}
 			filtered := make([]cloud.SecurityGroupRule, 0, len(d.Rules))
 			for _, r := range cloud.NewestFirst(d.Rules, func(r cloud.SecurityGroupRule) time.Time { return r.Created }) {
-				if d.Direction != "全部方向" && directionLabel(r.Direction) != d.Direction {
+				if cloud.IsFirewallRuleKind(d.Target.Kind) && d.Direction != "全部方向" && directionLabel(r.Direction) != d.Direction {
 					continue
 				}
-				if matches(d.Search, r.ID, r.Protocol, r.Ports, r.Source, r.Destination, r.Description) {
+				if matches(d.Search, r.ID, r.Protocol, r.Ports, r.Source, r.Destination, r.Priority, r.Description) {
 					filtered = append(filtered, r)
 				}
 			}
 			scope := ruleKey(d.Target) + "/" + d.Search + "/" + d.Direction
 			start, end := a.pageRange("security-rules", scope, len(filtered))
-			a.securityRulesTable(c, filtered[start:end], min(1400, w-80))
+			if cloud.IsFirewallRuleKind(d.Target.Kind) {
+				a.securityRulesTable(c, filtered[start:end], min(1400, w-80))
+			} else {
+				a.whitelistRulesTable(c, filtered[start:end], min(1400, w-80))
+			}
 			if len(filtered) == 0 && !d.Loading && d.Error == "" {
 				ui.Text(c, "没有符合的规则。").FontSize(12).TextColor(p.Muted)
 			}

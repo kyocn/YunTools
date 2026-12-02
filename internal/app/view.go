@@ -754,6 +754,12 @@ func (a *App) certPage(c *ui.Context) {
 func (a *App) accountsPage(c *ui.Context) {
 	p := theme.Colors(a.dark)
 	a.heading(c, "云账号", "", func() {
+		if ui.Button(c, "导入账号").Disabled(a.busy > 0).Clicked() {
+			a.openImportAccounts()
+		}
+		if ui.Button(c, "导出账号").Disabled(len(a.profiles) == 0 || a.busy > 0).Clicked() {
+			a.openExportAccounts()
+		}
 		if primary(c, "添加云账号", false) {
 			a.editAccount(cloud.Account{})
 		}

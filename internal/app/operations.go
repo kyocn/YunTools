@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"yuntools/internal/accounts"
 	"yuntools/internal/certificates"
 	"yuntools/internal/cloud"
 	"yuntools/internal/providers/aliyun"
@@ -492,6 +493,78 @@ func (a *App) saveForm() {
 		return
 	case "whitelist":
 		a.saveWhitelistTarget(f, v)
+		return
+	case "export-accounts":
+		pw, confirm := v["password"], v["confirm"]
+		if len(pw) < 6 {
+			a.err = "迁移密码至少需要 6 个字符"
+			return
+		}
+		if pw != confirm {
+			a.err = "两次输入的密码不一致"
+			return
+		}
+		if a.p.SaveFile == nil {
+			a.err = "当前平台不支持保存文件"
+			return
+		}
+		profiles := append([]cloud.Account(nil), a.profiles...)
+		a.async(func(ctx context.Context) (func(), error) {
+			blob, err := accounts.ExportEncrypted(profiles, pw)
+			if err != nil {
+				return nil, err
+			}
+			dest, err := a.p.SaveFile("yuntools-accounts.ytaccounts")
+			if err != nil || dest == "" {
+				return nil, err
+			}
+			if err := os.WriteFile(dest, blob, 0600); err != nil {
+				return nil, err
+			}
+			return func() {
+				a.dialog = nil
+				a.err = ""
+				a.notice = fmt.Sprintf("已加密导出 %d 个账号至 %s", len(profiles), filepath.Base(dest))
+			}, nil
+		})
+		return
+	case "import-accounts":
+		path, pw := v["path"], v["password"]
+		if pw == "" {
+			a.err = "请输入解密密码"
+			return
+		}
+		a.async(func(ctx context.Context) (func(), error) {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return nil, err
+			}
+			imported, err := accounts.ImportEncrypted(data, pw)
+			if err != nil {
+				return nil, err
+			}
+			added, skipped, err := a.accounts.Import(imported)
+			if err != nil {
+				return nil, err
+			}
+			profiles, err := a.accounts.List()
+			if err != nil {
+				return nil, err
+			}
+			return func() {
+				a.profiles = profiles
+				if a.accountID == "" && len(profiles) > 0 {
+					a.switchAccount(profiles[0].ID)
+				}
+				a.dialog = nil
+				a.err = ""
+				if skipped > 0 {
+					a.notice = fmt.Sprintf("成功导入 %d 个账号（跳过 %d 个已存在账号）", added, skipped)
+				} else {
+					a.notice = fmt.Sprintf("成功导入 %d 个账号", added)
+				}
+			}, nil
+		})
 		return
 	}
 	if f.Kind == "move" {
